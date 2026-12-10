@@ -10,11 +10,18 @@ HEADERS = {"User-Agent": "Skyscope/1.0 (educational project)"}
 class NominatimClient:
     """Клиент Nominatim: координаты и границы страны по её названию."""
 
-    def get_country_info(self, name: str) -> dict:
+    @staticmethod
+    def get_country_info(name: str) -> dict:
         """Возвращает словарь с координатами и bounding box страны.
 
-        bounding box — кортеж (юг, запад, север, восток): рамка,
-        внутри которой OpenSky будет искать самолёты.
+        Args:
+            name: Название страны на английском, например "Germany".
+
+        Returns:
+            Словарь с ключами "name", "latitude", "longitude" и "bbox".
+
+        Raises:
+            ValueError: Если страна не найдена в Nominatim.
         """
         response = requests.get(
             NOMINATIM_URL,
@@ -39,23 +46,40 @@ class NominatimClient:
 class OpenSkyClient:
     """Клиент OpenSky: текущие состояния самолётов в заданной рамке."""
 
-    def get_states(self, bbox: tuple) -> list[dict]:
+    def get_states(self, bbox: tuple[float, float, float, float]) -> list[dict]:
         """Возвращает список самолётов в воздушном пространстве рамки.
 
-        Каждый самолёт — словарь с понятными ключами вместо индексов.
+        Args:
+            bbox: Кортеж (юг, запад, север, восток) — рамка поиска.
+
+        Returns:
+            Список словарей с полями каждого самолёта: icao24, callsign,
+            origin_country, скорость, высота и другие.
+
+        Raises:
+            RuntimeError: Если OpenSky ответил ошибкой (лимит, недоступность).
         """
         params = {
             "lamin": bbox[0], "lomin": bbox[1],
             "lamax": bbox[2], "lomax": bbox[3],
         }
         response = requests.get(OPENSKY_URL, params=params, headers=HEADERS, timeout=30)
+        if response.status_code == 429:
+            raise RuntimeError("OpenSky: превышен лимит запросов, попробуйте позже")
         response.raise_for_status()
         raw_states = response.json().get("states") or []
         return [self._to_dict(state) for state in raw_states]
 
     @staticmethod
     def _to_dict(state: list) -> dict:
-        """Преобразует вектор состояния OpenSky в словарь с именованными полями."""
+        """Преобразует вектор состояния OpenSky в словарь с именованными полями.
+
+        Args:
+            state: Вектор состояния самолёта из ответа OpenSky (список значений).
+
+        Returns:
+            Словарь с понятными ключами вместо индексов списка.
+        """
         return {
             "icao24": state[0],
             "callsign": (state[1] or "").strip(),

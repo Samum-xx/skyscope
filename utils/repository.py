@@ -81,20 +81,33 @@ ON CONFLICT (icao24) DO UPDATE SET
 class DataRepository:
     """Записывает данные в БД: создаёт таблицы и обновляет срезы."""
 
-    def __init__(self) -> None:
-        """Подключается к базе данных с параметрами из config.DB_PARAMS."""
-        self.conn = psycopg2.connect(**DB_PARAMS)
+    def __init__(self, db_params: dict | None = None) -> None:
+        """Подключается к базе данных.
+
+        Args:
+            db_params: Параметры подключения (dbname, user, password, host,
+                port). Если не переданы — берутся из config.DB_PARAMS.
+        """
+        params = db_params if db_params is not None else DB_PARAMS
+        self.conn = psycopg2.connect(**params)
 
     def create_tables(self) -> None:
-        """Создаёт таблицы countries и aeroplanes, если их ещё нет."""
+        """Создаёт таблицы countries и aeroplanes, если их ещё нет.
+
+        Повторный вызов безопасен: таблицы не пересоздаются.
+        """
         with self.conn, self.conn.cursor() as cur:
             cur.execute(CREATE_TABLES_SQL)
 
     def upsert_country(self, info: dict) -> int:
         """Добавляет или обновляет страну, возвращает её id.
 
-        info — словарь от NominatimClient: name, latitude, longitude
-        и bbox (юг, запад, север, восток) для рамки воздушного пространства.
+        Args:
+            info: Словарь от NominatimClient с ключами name, latitude,
+                longitude и bbox (юг, запад, север, восток).
+
+        Returns:
+            Идентификатор страны из таблицы countries.
         """
         params = {
             "name": info["name"],
@@ -111,10 +124,18 @@ class DataRepository:
             return cur.fetchone()[0]
 
     def upsert_states(self, country_id: int, states: list[dict]) -> int:
-        """Сохраняет самолёты страны (только летающие), возвращает их количество.
+        """Сохраняет самолёты страны и возвращает количество сохранённых.
 
         Борта на земле и без координат пропускаются: задание про самолёты
-        «сейчас в воздухе». Повторные icao24 обновляются, а не дублируются.
+        «сейчас в воздухе». Повторный icao24 обновляет запись, а не создаёт
+        дубликат.
+
+        Args:
+            country_id: Идентификатор страны из таблицы countries.
+            states: Список словарей от OpenSkyClient.
+
+        Returns:
+            Количество фактически сохранённых записей.
         """
         saved = 0
         with self.conn, self.conn.cursor() as cur:

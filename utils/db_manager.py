@@ -11,15 +11,25 @@ class DBManager:
     Отвечает только за чтение: запись идёт через DataRepository.
     """
 
-    def __init__(self) -> None:
-        """Подключается к базе данных с параметрами из config.DB_PARAMS."""
-        self.conn = psycopg2.connect(**DB_PARAMS)
+    def __init__(self, db_params: dict | None = None) -> None:
+        """Подключается к базе данных.
+
+        Args:
+            db_params: Параметры подключения (dbname, user, password, host,
+                port). Если не переданы — берутся из config.DB_PARAMS.
+        """
+        params = db_params if db_params is not None else DB_PARAMS
+        self.conn = psycopg2.connect(**params)
 
     def get_countries_and_aeroplanes_count(self) -> list[tuple]:
-        """Возвращает список (страна, количество самолётов в её воздушном пространстве).
+        """Возвращает количество самолётов по каждой стране.
 
         Реализован JOIN таблиц countries и aeroplanes по внешнему ключу.
         Страны без самолётов тоже попадают в результат — LEFT JOIN.
+
+        Returns:
+            Список кортежей (название страны, количество самолётов),
+            отсортированный по убыванию количества.
         """
         with self.conn.cursor() as cur:
             cur.execute("""
@@ -32,7 +42,13 @@ class DBManager:
             return cur.fetchall()
 
     def get_all_aeroplanes(self) -> list[tuple]:
-        """Возвращает список всех воздушных судов со всеми сохранёнными характеристиками."""
+        """Возвращает список всех воздушных судов с характеристиками.
+
+        Returns:
+            Список кортежей: icao24, позывной, страна, скорость,
+            барометрическая и геометрическая высота, вертикальная скорость,
+            флаг «на земле», сквок.
+        """
         with self.conn.cursor() as cur:
             cur.execute("""
                 SELECT a.icao24, a.callsign, c.name, a.velocity, a.baro_altitude,
@@ -47,6 +63,9 @@ class DBManager:
         """Возвращает среднюю скорость всех самолётов, округлённую до 2 знаков.
 
         NULL-скорости в расчёт не берутся; при пустой таблице вернётся None.
+
+        Returns:
+            Средняя скорость в м/с или None, если данных нет.
         """
         with self.conn.cursor() as cur:
             cur.execute("""
@@ -58,7 +77,14 @@ class DBManager:
             return float(row[0]) if row and row[0] is not None else None
 
     def get_aeroplanes_with_higher_speed(self) -> list[tuple]:
-        """Возвращает самолёты со скоростью выше средней по всей таблице."""
+        """Возвращает самолёты со скоростью выше средней по всей таблице.
+
+        Средняя считается подзапросом по всем бортам с известной скоростью.
+
+        Returns:
+            Список кортежей (icao24, позывной, страна, скорость),
+            отсортированный по убыванию скорости.
+        """
         with self.conn.cursor() as cur:
             cur.execute("""
                 SELECT a.icao24, a.callsign, c.name, a.velocity
@@ -72,9 +98,15 @@ class DBManager:
             return cur.fetchall()
 
     def get_aeroplanes_with_keyword(self, keyword: str) -> list[tuple]:
-        """Возвращает самолёты, в позывном которых встречается переданный фрагмент.
+        """Возвращает самолёты, в позывном которых встречается фрагмент.
 
-        Пример: keyword='ACA' найдёт борта авиакомпании Air Canada.
+        Поиск без учёта регистра: keyword='aca' найдёт то же, что 'ACA'.
+
+        Args:
+            keyword: Фрагмент позывного, например код авиакомпании.
+
+        Returns:
+            Список кортежей (icao24, позывной, страна, скорость).
         """
         pattern = f"%{keyword.upper()}%"
         with self.conn.cursor() as cur:
